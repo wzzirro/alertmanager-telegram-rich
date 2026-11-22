@@ -1,0 +1,119 @@
+# alertmanager-telegram-rich next to Alertmanager, with its state in a ConfigMap.
+# Create the token secret first:
+#   kubectl -n monitoring create secret generic alertmanager-telegram-rich --from-literal=bot-token=123:ABC
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: alertmanager-telegram-rich
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: alertmanager-telegram-rich
+  namespace: monitoring
+rules:
+  # create cannot be limited to a name
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [alertmanager-telegram-rich-state]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: alertmanager-telegram-rich
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: alertmanager-telegram-rich
+subjects:
+  - kind: ServiceAccount
+    name: alertmanager-telegram-rich
+    namespace: monitoring
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager-telegram-rich
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: alertmanager-telegram-rich
+spec:
+  replicas: 1 # exactly one: it polls Telegram for button presses
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager-telegram-rich
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: alertmanager-telegram-rich
+    spec:
+      serviceAccountName: alertmanager-telegram-rich
+      containers:
+        - name: bridge
+          image: ghcr.io/wzzirro/alertmanager-telegram-rich:0.1.0
+          env:
+            - name: TELEGRAM_BOT_TOKEN_FILE
+              value: /etc/telegram/bot-token
+            - name: TELEGRAM_CHAT_ID
+              value: "-1001234567890"
+            - name: ALERTMANAGER_URL
+              value: http://alertmanager-operated:9093
+            - name: ALERTMANAGER_RECEIVER
+              value: telegram
+            - name: STATE_CONFIGMAP
+              value: alertmanager-telegram-rich-state
+            - name: TIMEZONE
+              value: UTC
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: token
+              mountPath: /etc/telegram
+              readOnly: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: token
+          secret:
+            secretName: alertmanager-telegram-rich
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager-telegram-rich
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: alertmanager-telegram-rich
+spec:
+  selector:
+    app.kubernetes.io/name: alertmanager-telegram-rich
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
