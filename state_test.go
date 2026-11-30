@@ -162,6 +162,28 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestLoadReceiverTopics(t *testing.T) {
+	env := map[string]string{
+		"TELEGRAM_BOT_TOKEN":        "t",
+		"TELEGRAM_CHAT_ID":          "-100",
+		"TELEGRAM_RECEIVER_THREADS": " telegram-db=42, telegram-ci = 43 ",
+	}
+	cfg, err := LoadConfig(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReceiverThreads["telegram-db"] != 42 || cfg.ReceiverThreads["telegram-ci"] != 43 {
+		t.Fatalf("unexpected receiver topics: %v", cfg.ReceiverThreads)
+	}
+	for _, invalid := range []string{"broken", "=42", "ci=0", "ci=42,ci=43"} {
+		env["TELEGRAM_RECEIVER_THREADS"] = invalid
+		_, err := LoadConfig(func(k string) string { return env[k] })
+		if err == nil || !strings.Contains(err.Error(), "TELEGRAM_RECEIVER_THREADS") {
+			t.Errorf("accepted invalid receiver topics %q: %v", invalid, err)
+		}
+	}
+}
+
 func TestWebhookHandler(t *testing.T) {
 	cfg := &Config{WebhookToken: "s3cret"}
 	b := &Bridge{events: make(chan event, 1)}

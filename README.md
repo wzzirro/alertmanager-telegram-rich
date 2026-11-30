@@ -62,7 +62,8 @@ integration, is fine.
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_BOT_TOKEN_FILE` | — | Bot token, or a file with it. Required. |
 | `TELEGRAM_CHAT_ID` | — | The group, e.g. `-1001234567890`. Required. |
-| `TELEGRAM_THREAD_ID` | | Forum topic to post to. |
+| `TELEGRAM_THREAD_ID` | | Default forum topic. Leave unset for General. |
+| `TELEGRAM_RECEIVER_THREADS` | | Comma-separated `receiver=topic_id` pairs, e.g. `telegram-db=42,telegram-ci=43`. Other receivers use the default topic. |
 | `TELEGRAM_API_URL` | `https://api.telegram.org` | |
 | `ALERTMANAGER_URL` | | e.g. `http://alertmanager:9093`. Needed for silences, the summary and reconciliation. |
 | `ALERTMANAGER_RECEIVER` | | Receiver name the bridge serves; the summary shows only its alerts. |
@@ -101,7 +102,12 @@ route:
   group_by: [alertname, instance]
 ```
 
-`send_resolved: true` is required. Silences created by the buttons match the
+`send_resolved: true` is required. Receivers in `TELEGRAM_RECEIVER_THREADS`
+can all use the same webhook URL and bot. An open card keeps its original
+topic for reposts and resolved replies. The existing summary stays in the
+default topic and uses `ALERTMANAGER_RECEIVER` to filter alerts.
+
+Silences created by the buttons match the
 group labels of the card, so `group_by` decides what one button silences.
 
 ## Kubernetes

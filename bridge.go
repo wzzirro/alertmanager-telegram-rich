@@ -126,8 +126,13 @@ func (b *Bridge) save(ctx context.Context) {
 func (b *Bridge) handleNotification(ctx context.Context, n *Notification) (err error) {
 	defer func() { b.metrics.notification(n.Status, err) }()
 	now := b.now()
+	groupKey, threadID := n.GroupKey, b.cfg.ThreadID
+	if topic, ok := b.cfg.ReceiverThreads[n.Receiver]; ok {
+		// Alertmanager can send the same group key to multiple receivers.
+		groupKey, threadID = n.Receiver+"\x00"+groupKey, topic
+	}
 	var c *Card
-	if id, ok := b.st.Open[n.GroupKey]; ok {
+	if id, ok := b.st.Open[groupKey]; ok {
 		c = b.st.Cards[id]
 	}
 	if c == nil {
@@ -135,7 +140,8 @@ func (b *Bridge) handleNotification(ctx context.Context, n *Notification) (err e
 			b.log.Info("resolved notification for a group without an open card", "group", n.GroupKey)
 			return nil
 		}
-		c = b.st.newCard(n.GroupKey, now)
+		c = b.st.newCard(groupKey, now)
+		c.ThreadID = &threadID
 	}
 	b.dirty = true
 	merge(c, n, now)
@@ -143,7 +149,7 @@ func (b *Bridge) handleNotification(ctx context.Context, n *Notification) (err e
 	html := b.r.Card(c, now)
 	switch {
 	case c.MessageID == 0:
-		id, err := b.tg.SendRich(ctx, b.cfg.ChatID, b.cfg.ThreadID, html, false, 0)
+		id, err := b.tg.SendRich(ctx, b.cfg.ChatID, b.cardThread(c), html, false, 0)
 		if err != nil {
 			b.st.dropCard(c)
 			return err
@@ -205,13 +211,20 @@ func merge(c *Card, n *Notification, now time.Time) {
 	}
 }
 
+func (b *Bridge) cardThread(c *Card) int {
+	if c.ThreadID != nil {
+		return *c.ThreadID
+	}
+	return b.cfg.ThreadID // Cards persisted before receiver routing.
+}
+
 func (b *Bridge) editCard(ctx context.Context, c *Card, html string) error {
 	err := b.tg.EditRich(ctx, b.cfg.ChatID, c.MessageID, html)
 	switch {
 	case err == nil || IsNotModified(err):
 	case IsMessageGone(err):
 		// Someone deleted the card: post it again.
-		id, err := b.tg.SendRich(ctx, b.cfg.ChatID, b.cfg.ThreadID, html, true, 0)
+		id, err := b.tg.SendRich(ctx, b.cfg.ChatID, b.cardThread(c), html, true, 0)
 		if err != nil {
 			return err
 		}
@@ -226,7 +239,7 @@ func (b *Bridge) editCard(ctx context.Context, c *Card, html string) error {
 
 func (b *Bridge) repost(ctx context.Context, c *Card, html string, now time.Time) error {
 	old := c.MessageID
-	id, err := b.tg.SendRich(ctx, b.cfg.ChatID, b.cfg.ThreadID, html, false, 0)
+	id, err := b.tg.SendRich(ctx, b.cfg.ChatID, b.cardThread(c), html, false, 0)
 	if err != nil {
 		return err
 	}
@@ -250,7 +263,7 @@ func (b *Bridge) close(ctx context.Context, c *Card, now time.Time) {
 	c.LastHTML = ""
 	b.dirty = true
 	if b.cfg.ResolvedReply {
-		if _, err := b.tg.SendText(ctx, b.cfg.ChatID, b.cfg.ThreadID, b.r.ResolvedReply(c), false, c.MessageID); err != nil {
+		if _, err := b.tg.SendText(ctx, b.cfg.ChatID, b.cardThread(c), b.r.ResolvedReply(c), false, c.MessageID); err != nil {
 			b.log.Warn("resolved reply", "card", c.ID, "err", err)
 		}
 	}
@@ -322,6 +335,9 @@ func (b *Bridge) updateSummary(ctx context.Context, alerts []AMAlert, now time.T
 	rows, suppressed := summaryRows(alerts, b.cfg.Receiver)
 	byTitle := map[string][]string{}
 	for _, c := range b.st.openCards() {
+		if b.cardThread(c) != b.cfg.ThreadID {
+			continue
+		}
 		if l := messageLink(b.cfg.ChatID, c.MessageID); l != "" {
 			byTitle[c.title()] = append(byTitle[c.title()], l)
 		}
