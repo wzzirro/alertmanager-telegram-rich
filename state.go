@@ -37,6 +37,7 @@ type Card struct {
 	Alerts      map[string]*AlertState `json:"alerts"` // by fingerprint
 	Truncated   int                    `json:"truncated,omitempty"`
 	MessageID   int                    `json:"messageId"`
+	ThreadID    *int                   `json:"threadId,omitempty"`
 	PostedAt    time.Time              `json:"postedAt"`
 	CreatedAt   time.Time              `json:"createdAt"`
 	ResolvedAt  time.Time              `json:"resolvedAt,omitzero"`

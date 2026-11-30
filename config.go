@@ -14,10 +14,11 @@ type Config struct {
 	Listen       string
 	WebhookToken string
 
-	BotToken string
-	APIURL   string
-	ChatID   int64
-	ThreadID int
+	BotToken        string
+	APIURL          string
+	ChatID          int64
+	ThreadID        int
+	ReceiverThreads map[string]int
 
 	AlertmanagerURL       string
 	AlertmanagerPublicURL string
@@ -89,6 +90,7 @@ func LoadConfig(getenv func(string) string) (*Config, error) {
 		BotToken:              str("TELEGRAM_BOT_TOKEN", ""),
 		APIURL:                strings.TrimRight(str("TELEGRAM_API_URL", "https://api.telegram.org"), "/"),
 		ThreadID:              integer("TELEGRAM_THREAD_ID", 0),
+		ReceiverThreads:       map[string]int{},
 		AlertmanagerURL:       strings.TrimRight(str("ALERTMANAGER_URL", ""), "/"),
 		AlertmanagerPublicURL: strings.TrimRight(str("ALERTMANAGER_PUBLIC_URL", ""), "/"),
 		Receiver:              str("ALERTMANAGER_RECEIVER", ""),
@@ -104,6 +106,23 @@ func LoadConfig(getenv func(string) string) (*Config, error) {
 		ReconcileEvery:        duration("RECONCILE_INTERVAL", time.Minute),
 		MaxRows:               integer("MAX_ROWS", 30),
 		AllowedUsers:          map[int64]bool{},
+	}
+
+	if routes := str("TELEGRAM_RECEIVER_THREADS", ""); routes != "" {
+		for _, route := range strings.Split(routes, ",") {
+			receiver, topic, ok := strings.Cut(route, "=")
+			receiver = strings.TrimSpace(receiver)
+			threadID, err := strconv.Atoi(strings.TrimSpace(topic))
+			if !ok || receiver == "" || err != nil || threadID <= 0 {
+				errs = append(errs, fmt.Errorf("TELEGRAM_RECEIVER_THREADS: expected receiver=positive_topic_id, got %q", route))
+				continue
+			}
+			if _, exists := c.ReceiverThreads[receiver]; exists {
+				errs = append(errs, fmt.Errorf("TELEGRAM_RECEIVER_THREADS: duplicate receiver %q", receiver))
+				continue
+			}
+			c.ReceiverThreads[receiver] = threadID
+		}
 	}
 
 	if f := str("TELEGRAM_BOT_TOKEN_FILE", ""); f != "" {

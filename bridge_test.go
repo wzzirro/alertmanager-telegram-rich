@@ -316,6 +316,71 @@ func callback(data string) *CallbackQuery {
 	}
 }
 
+func TestReceiverTopics(t *testing.T) {
+	env := newTestEnv(t, func(c *Config) {
+		c.ReceiverThreads = map[string]int{"telegram-db": 42, "telegram-ci": 43}
+		c.RepostAfter = time.Hour
+	})
+	ctx := context.Background()
+	sameGroup := alert("a", "firing", "main", env.now)
+	db, ci, general := notification(sameGroup), notification(sameGroup), notification(sameGroup)
+	db.Receiver, ci.Receiver, general.Receiver = "telegram-db", "telegram-ci", "telegram-rich"
+	notify := func(n *Notification) {
+		t.Helper()
+		if err := env.b.handleNotification(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectThread := func(call tgCall, thread any) {
+		t.Helper()
+		if got := call.Params["message_thread_id"]; got != thread {
+			t.Errorf("%s thread = %v, want %v", call.Method, got, thread)
+		}
+	}
+	notify(db)
+	notify(ci)
+	notify(general)
+	calls := env.tg.take()
+	expectMethods(t, calls, "sendRichMessage", "sendRichMessage", "sendRichMessage")
+	expectThread(calls[0], float64(42))
+	expectThread(calls[1], float64(43))
+	expectThread(calls[2], nil)
+
+	raw, err := json.Marshal(env.b.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.b.st, err = decodeState(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"1", "2"} {
+		card := env.b.st.Cards[id]
+		button := callback("a:" + id)
+		button.Message.MessageID = card.MessageID
+		env.b.handleCallback(ctx, button)
+		calls := env.tg.take()
+		expectMethods(t, calls, "editMessageText", "sendMessage", "answerCallbackQuery")
+		if card.Ack == nil || calls[0].Params["message_id"] != float64(card.MessageID) {
+			t.Fatalf("acknowledgement did not update card %s", id)
+		}
+	}
+
+	env.now = env.now.Add(2 * time.Hour)
+	notify(ci)
+	calls = env.tg.take()
+	expectMethods(t, calls, "sendRichMessage", "deleteMessage")
+	expectThread(calls[0], float64(43))
+
+	env.tg.fail["editMessageText"] = "Bad Request: message to edit not found"
+	db.Alerts[0].Status = "resolved"
+	notify(db)
+	calls = env.tg.take()
+	expectMethods(t, calls, "editMessageText", "sendRichMessage", "sendMessage")
+	expectThread(calls[1], float64(42))
+	expectThread(calls[2], float64(42))
+}
+
 func TestSilenceButtons(t *testing.T) {
 	env := newTestEnv(t, nil)
 	ctx := context.Background()
